@@ -489,14 +489,14 @@ impl Registry {
             .ok_or_else(|| anyhow::anyhow!("没有引擎支持 {input:?} → {output:?}（doctor 查看可用性）"))
     }
 
-    /// auto 路由：保持原格式（TIFF 例外：输出枚举无 TIFF，落到 JPEG）
+    /// auto 路由：位图保持原格式，SVG/BMP 转 PNG，TIFF 转 JPEG。
     pub fn auto_of(input: InputFormat) -> OutputFormat {
         match input {
             InputFormat::Jpeg => OutputFormat::Jpeg,
             InputFormat::Png => OutputFormat::Png,
             InputFormat::Gif => OutputFormat::Gif,
             InputFormat::Webp => OutputFormat::Webp,
-            InputFormat::Svg => OutputFormat::Svg,
+            InputFormat::Svg => OutputFormat::Png,
             InputFormat::Tiff => OutputFormat::Jpeg,
             InputFormat::Bmp => OutputFormat::Png,
             InputFormat::Avif => OutputFormat::Avif,

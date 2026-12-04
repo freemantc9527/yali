@@ -143,7 +143,7 @@ export function Viewer({
       const info = await inspectImages(paths);
       if (!alive) return;
       setInfos(info);
-      const result = await Promise.allSettled(paths.map(displayImage));
+      const result = await Promise.allSettled(paths.map((path, index) => displayImage(path, info[index]?.format)));
       acquired = result.flatMap((item) => item.status === "fulfilled" ? [item.value] : []);
       const failed = result.find((item) => item.status === "rejected");
       if (!alive || failed) {
@@ -159,6 +159,10 @@ export function Viewer({
         (info[0].width !== info[1].width || info[0].height !== info[1].height);
       if (mismatch) {
         setScore("尺寸不同");
+        return;
+      }
+      if (info[0]?.format === "svg") {
+        setScore("矢量图转位图");
         return;
       }
       if (report.output) {

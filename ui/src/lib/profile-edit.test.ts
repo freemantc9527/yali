@@ -6,6 +6,7 @@ import {
   withFormat,
   withOutput,
   withQuality,
+  withResize,
 } from "./profile-edit";
 
 const base: Profile = {
@@ -20,6 +21,14 @@ const base: Profile = {
 };
 
 describe("profile-edit 不可变更新", () => {
+  it("SVG 倍率只改对应字段，保留尺寸与编码规则", () => {
+    const next = withResize(base, { svgScale: 3 });
+    expect(next.resize.svgScale).toBe(3);
+    expect(next.resize.mode).toBe(base.resize.mode);
+    expect(next.quality).toEqual(base.quality);
+    expect(next.format).toEqual(base.format);
+    expect(base.resize.svgScale).toBeUndefined();
+  });
   it("改质量不动其他字段、不改原对象", () => {
     const next = withQuality(base, { level: 7 });
     expect(next.quality.level).toBe(7);
@@ -48,6 +57,11 @@ describe("parseOptionalNumber", () => {
 });
 
 describe("preflightError", () => {
+  it("旧预设缺 SVG 倍率仍可用，仅接受 1/2/3", () => {
+    expect(preflightError(base)).toBeNull();
+    for (const svgScale of [1, 2, 3]) expect(preflightError(withResize(base, { svgScale }))).toBeNull();
+    for (const svgScale of [0, 1.5, 4, Number.NaN]) expect(preflightError(withResize(base, { svgScale }))).toContain("SVG 导出倍率");
+  });
   it("合法档无提示", () => {
     expect(preflightError(base)).toBeNull();
   });

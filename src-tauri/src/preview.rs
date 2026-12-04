@@ -51,6 +51,15 @@ pub async fn inspect_images(paths: Vec<String>) -> Vec<ImageInfo> {
             Ok(canonical)
         })();
         match result {
+            Ok(canonical) if info.format.as_deref() == Some("svg") => {
+                match yali_core::svg::dimensions(&canonical).await {
+                    Ok((width, height)) => { info.width = Some(width); info.height = Some(height); }
+                    Err(error) => {
+                        yali_core::diagnostics::record_error("inspect", Path::new(&path), None, &error);
+                        info.error = Some(format!("{error:#}"));
+                    }
+                }
+            }
             Ok(canonical) => (info.width, info.height) = dimensions(&canonical).await,
             Err(error) => {
                 yali_core::diagnostics::record_error("inspect", Path::new(&path), None, &error);
@@ -87,9 +96,9 @@ pub async fn generate(
 ) -> Result<(String, std::fs::File), String> {
     let result = generate_inner(&path, max_edge, cache, scope).await;
     if let Err(error) = &result {
-        yali_core::diagnostics::record_error("preview", Path::new(&path), None, &anyhow::anyhow!(error.clone()));
+        yali_core::diagnostics::record_error("preview", Path::new(&path), None, error);
     }
-    result
+    result.map_err(|error| format!("{error:#}"))
 }
 
 async fn generate_inner(
@@ -97,95 +106,85 @@ async fn generate_inner(
     max_edge: u32,
     cache: PathBuf,
     scope: &tauri::scope::fs::Scope,
-) -> Result<(String, std::fs::File), String> {
+) -> anyhow::Result<(String, std::fs::File)> {
     if ![0, 192].contains(&max_edge) {
-        return Err("不支持的预览尺寸".into());
+        anyhow::bail!("不支持的预览尺寸");
     }
     let _permit = PREVIEW_LIMIT
         .get_or_init(|| tokio::sync::Semaphore::new(2))
         .acquire()
-        .await
-        .map_err(|e| e.to_string())?;
-    let source = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
-    let metadata = std::fs::metadata(&source).map_err(|e| e.to_string())?;
+        .await?;
+    let source = std::fs::canonicalize(&path)?;
+    let metadata = std::fs::metadata(&source)?;
     if !metadata.is_file() {
-        return Err("请选择图片文件".into());
+        anyhow::bail!("请选择图片文件");
     }
-    let root = cache.parent().ok_or("无效缓存目录")?.to_path_buf();
+    let root = cache.parent().ok_or_else(|| anyhow::anyhow!("无效缓存目录"))?.to_path_buf();
     let guard_root = root.clone();
     let _guard = tokio::task::spawn_blocking(move || yali_core::cache::lock(&guard_root))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+        .await??;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     source.hash(&mut hash);
     metadata.len().hash(&mut hash);
     metadata.modified().ok().hash(&mut hash);
     max_edge.hash(&mut hash);
-    std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&cache)?;
     if cache.is_symlink() {
-        return Err("预览目录不能是符号链接".into());
+        anyhow::bail!("预览目录不能是符号链接");
     }
     let target = cache.join(format!("{:016x}.png", hash.finish()));
-    if target.is_symlink() { return Err("预览文件不能是符号链接".into()); }
+    if target.is_symlink() { anyhow::bail!("预览文件不能是符号链接"); }
     if !target.is_file() {
         // 生成期间 maintenance 锁阻止并发清理，取消/失败清理临时文件。
         let temporary = cache.join(format!("preview-{}.png", std::process::id()));
         let _staged = StagedPreview(temporary.clone());
-        #[cfg(target_os = "macos")]
-        let mut command = yali_core::runtime::async_command(Path::new("/usr/bin/sips"));
-        #[cfg(target_os = "macos")]
-        {
-            command.kill_on_drop(true).args(["-s", "format", "png"]);
-            if max_edge > 0 { command.args(["-Z", &max_edge.to_string()]); }
+        if yali_core::pipeline::sniff(&source).ok() == Some(yali_core::pipeline::InputFormat::Svg) {
+            let resize = yali_core::Resize {
+                mode: if max_edge == 0 { yali_core::ResizeMode::None } else { yali_core::ResizeMode::ShrinkOnly },
+                max_width: (max_edge > 0).then_some(max_edge),
+                max_height: (max_edge > 0).then_some(max_edge),
+                svg_scale: 1,
+                ..yali_core::Resize::default()
+            };
+            yali_core::svg::render(&source, &temporary, &resize).await?;
+        } else {
+            #[cfg(target_os = "macos")]
+            let program = PathBuf::from("/usr/bin/sips");
+            #[cfg(target_os = "macos")]
+            let args = {
+                let mut args = vec!["-s".into(), "format".into(), "png".into()];
+                if max_edge > 0 { args.extend(["-Z".into(), max_edge.to_string()]); }
+                args.extend([source.to_string_lossy().into_owned(), "--out".into(), temporary.to_string_lossy().into_owned()]);
+                args
+            };
+            #[cfg(not(target_os = "macos"))]
+            let program = yali_core::engines::EngineKind::Vips.sibling_binary("vips")
+                .ok_or_else(|| anyhow::anyhow!("缺少包内预览引擎 vips"))?;
+            #[cfg(not(target_os = "macos"))]
+            let args = {
+                if max_edge > 0 {
+                    vec!["thumbnail".into(), source.to_string_lossy().into_owned(), temporary.to_string_lossy().into_owned(), max_edge.to_string()]
+                } else {
+                    vec!["autorot".into(), source.to_string_lossy().into_owned(), temporary.to_string_lossy().into_owned()]
+                }
+            };
+            yali_core::engines::registry::run_plan(&yali_core::engines::registry::SubprocessPlan { program, args }).await?;
         }
-        #[cfg(not(target_os = "macos"))]
-        let mut command = yali_core::runtime::async_command(
-            &yali_core::engines::EngineKind::Vips.sibling_binary("vips").ok_or("缺少包内预览引擎 vips")?,
-        );
-        #[cfg(not(target_os = "macos"))]
-        {
-            command.kill_on_drop(true);
-            if max_edge > 0 {
-                command.args(["thumbnail", &source.to_string_lossy(), &temporary.to_string_lossy(), &max_edge.to_string()]);
-            } else {
-                command.args(["autorot", &source.to_string_lossy(), &temporary.to_string_lossy()]);
-            }
-        }
-        #[cfg(target_os = "macos")]
-        let result = command
-            .arg(&source)
-            .arg("--out")
-            .arg(&temporary)
-            .output()
-            .await;
-        #[cfg(not(target_os = "macos"))]
-        let result = command.output().await;
-        match result {
-            Ok(output) if output.status.success() && temporary.is_file() => {
-                std::fs::rename(&temporary, &target).map_err(|e| e.to_string())?;
-            }
-            Ok(output) => {
-                let _ = std::fs::remove_file(&temporary);
-                return Err(format!("此格式暂不可预览：退出码 {:?}；{}", output.status.code(), String::from_utf8_lossy(&output.stderr)));
-            }
-            Err(error) => return Err(format!("无法执行预览引擎：{error}")),
-        }
+        anyhow::ensure!(temporary.is_file(), "预览引擎未生成 PNG 图片");
+        std::fs::rename(&temporary, &target)?;
     }
-    let lease = std::fs::OpenOptions::new().read(true).write(true).open(&target).map_err(|e| e.to_string())?;
-    lease.lock_shared().map_err(|e| e.to_string())?;
+    let lease = std::fs::OpenOptions::new().read(true).write(true).open(&target)?;
+    lease.lock_shared()?;
     lease
-        .set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()))
-        .map_err(|e| e.to_string())?;
-    scope.allow_file(&target).map_err(|e| e.to_string())?;
+        .set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()))?;
+    scope.allow_file(&target)?;
     yali_core::cache::prune_locked(
         &root,
         false,
         yali_core::cache::LIMIT_BYTES,
         yali_core::cache::MAX_AGE,
         std::time::SystemTime::now(),
-    )
-    .map_err(|e| e.to_string())?;
+    )?;
     Ok((target.to_string_lossy().into_owned(), lease))
 }
 
@@ -261,6 +260,58 @@ pub async fn cache_clear() -> Result<yali_core::cache::Status, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn svg_preview_failure_keeps_structured_engine_context_in_log() {
+        let app = tauri::test::mock_app();
+        let config = tauri::utils::config::FsScope::AllowedPaths(Vec::new());
+        let scope = tauri::scope::fs::Scope::new(&app, &config).unwrap();
+        let workspace = yali_core::data::TempDir::new().unwrap();
+        let source = workspace.path().join("invalid-preview.svg");
+        std::fs::write(&source, b"<svg xmlns='http://www.w3.org/2000/svg'>").unwrap();
+        assert!(generate(source.to_string_lossy().into(), 192, workspace.path().join("cache/previews"), &scope).await.is_err());
+        let log = std::fs::read_to_string(yali_core::data::root().unwrap().join("logs/errors.jsonl")).unwrap();
+        let events: Vec<serde_json::Value> = log.lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|event| event["input"] == source.to_string_lossy().as_ref() && event["operation"] == "preview")
+            .collect();
+        assert_eq!(events.len(), 1);
+        let engine = &events[0]["engine"];
+        assert!(engine.is_object(), "预览失败丢失了结构化引擎错误：{}", events[0]);
+        assert!(engine["program"].as_str().unwrap().ends_with("vipsheader"));
+        assert_eq!(engine["args"][0], "-a");
+        assert!(engine["args"][1].as_str().unwrap().contains("invalid-preview.svg[dpi=96]"));
+        assert!(engine["exitCode"].as_i64().is_some_and(|code| code != 0));
+        assert!(!engine["stderr"].as_str().unwrap().is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn svg_inspection_and_preview_use_the_same_dimensions_and_preserve_source() {
+        let app = tauri::test::mock_app();
+        let config = tauri::utils::config::FsScope::AllowedPaths(Vec::new());
+        let scope = tauri::scope::fs::Scope::new(&app, &config).unwrap();
+        let workspace = yali_core::data::TempDir::new().unwrap();
+        let source = workspace.path().join("中文 空格 [图].SVG");
+        let original = include_bytes!("../../fixtures/svg/static.svg");
+        std::fs::write(&source, original).unwrap();
+        let invalid = workspace.path().join("invalid.svg");
+        std::fs::write(&invalid, b"<svg xmlns='http://www.w3.org/2000/svg'>").unwrap();
+        let infos = inspect_images(vec![source.to_string_lossy().into(), invalid.to_string_lossy().into()]).await;
+        assert_eq!(infos[0].format.as_deref(), Some("svg"));
+        assert_eq!((infos[0].width, infos[0].height), (Some(640), Some(320)));
+        assert!(infos[0].error.is_none());
+        assert!(infos[1].error.is_some());
+        let cache = workspace.path().join(".cache/previews");
+        for (edge, expected) in [(0, (640, 320)), (192, (192, 96))] {
+            let (output, lease) = generate(source.to_string_lossy().into(), edge, cache.clone(), &scope).await.unwrap();
+            assert!(scope.is_allowed(&output));
+            assert_eq!(yali_core::pipeline::probe_dims(Path::new(&output)).await, Some(expected));
+            drop(lease);
+        }
+        assert_eq!(std::fs::read(source).unwrap(), original);
+    }
+
     #[tokio::test]
     async fn inspection_is_per_item_and_preview_preserves_source() {
         let app = tauri::test::mock_app();

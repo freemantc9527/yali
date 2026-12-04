@@ -36,7 +36,7 @@ WebView 使用非持久 WebKit 数据存储；设置和预设持久化走 core�
   - JPEG：mozjpeg `quality = 100 - 10×level`
   - PNG：level 1-2 走 oxipng 无损；3-10 走 pngquant，speed/quality 按 level 线性插值（M3 换 SSIM 目标点标定：{0.99…0.90} 十档）
   - GIF：gifsicle `colors = round((10-L)/9×223)+32`，optimizationLevel 3
-  - SVG：svgo 默认插件集
+  - SVG：macOS 静态 SVG 使用包内 libvips 以 96 DPI 渲染，再复用位图编码器；auto 输出透明 PNG，jpg 输出白底 JPEG。尺寸调整直接应用于矢量渲染，遵守宽高限制、比例和只缩不放策略；缩略图与对比使用相同渲染器，SVG 对比不计算 FFmpeg SSIM。识别允许 BOM、XML 声明、注释和 DOCTYPE，根元素须位于前 4 KiB。仅覆盖自包含静态 SVG，外部资源、动画、脚本、foreignObject、SVGZ、位图矢量化和 Windows SVG 不在支持范围；字体随系统可用字体回退，不保证跨机器逐像素一致。旧 svgo 路由仅为可选内部能力，不作为自包含 App 的支持承诺。
   - WebP 输出：`quality = 100 - 5×level`
 - **recommended** 使用上述固定 JPEG / PNG 参数，其他格式沿用旧 level 4。候选与主产物均验证格式和尺寸；检测到外部 FFmpeg 时增加解码校验，没有 FFmpeg 仍继续图片处理。无损候选只基于实际编码输入，避免取消缩放。jpegtran 保留原有标记，完整元数据策略仍按 §2 的未验证边界记录；可选优化失败保留有效主产物，主编码失败报错。
 - **目标大小二分**：`target = KB×1000`；初始比例 `min(target/size, 1)`；≤5 轮二分（偏大记上界/偏小记下界取中点），收敛区间 `[target-10KB, target]`；受 `minQualityFloor` 保护
@@ -47,6 +47,8 @@ WebView 使用非持久 WebKit 数据存储；设置和预设持久化走 core�
 
 
 跨格式转换允许体积增加；同格式负优化不落盘。无损归档的逐比特还原保证仅适用于已支持的 JPEG 包裹路径，不能推广到所有格式组合。
+
+SVG 导出支持 `resize.svgScale=1/2/3`，缺省推荐 2×，直接从矢量渲染；已有最大宽高仍限制最终像素尺寸，普通位图和所有编码质量规则不受影响。预览原件固定 1×，列表缩略图仍不超过 192px。默认倍率省略序列化，旧预设可直接读取；保存 1×/3× 后的显式新字段不兼容旧版程序，回退前需恢复对应预设备份。
 
 ## 4. 入口矩阵
 

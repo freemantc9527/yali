@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Static, self-contained SVG regression sample. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320" viewBox="0 0 640 320">
+  <defs>
+    <linearGradient id="color"><stop stop-color="#ff8a00"/><stop offset="1" stop-color="#275dff"/></linearGradient>
+    <clipPath id="round"><rect x="40" y="40" width="560" height="240" rx="40"/></clipPath>
+    <mask id="fade"><rect width="640" height="320" fill="white"/><circle cx="550" cy="160" r="24" fill="black"/></mask>
+  </defs>
+  <g clip-path="url(#round)" mask="url(#fade)">
+    <rect x="40" y="40" width="560" height="240" fill="url(#color)"/>
+    <path d="M80 240L160 80L240 240Z" fill="white" opacity=".8"/>
+    <text x="270" y="180" font-family="sans-serif" font-size="36" fill="white">鸭梨 SVG</text>
+  </g>
+</svg>

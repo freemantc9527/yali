@@ -5,7 +5,7 @@ use std::path::Path;
 /// 与 `tauri.conf.json` 的 fileAssociations 对齐
 #[cfg(not(windows))]
 pub const IMAGE_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "heic", "heif", "gif", "webp", "avif", "jxl", "tif", "tiff", "bmp",
+    "png", "jpg", "jpeg", "heic", "heif", "gif", "webp", "avif", "jxl", "tif", "tiff", "bmp", "svg",
 ];
 
 #[cfg(windows)]

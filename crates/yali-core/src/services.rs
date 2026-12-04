@@ -22,6 +22,7 @@ const TYPES: &[&str] = &[
     "public.tiff",
     "com.microsoft.bmp",
     "public.jpeg-xl",
+    "public.svg-image",
 ];
 const ACTIONS: &[(&str, &str, &str)] = &[
     ("鸭梨 · 压一下", "app.yali.quick-action.compress", "default"),

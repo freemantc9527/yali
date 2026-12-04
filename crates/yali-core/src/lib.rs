@@ -15,6 +15,7 @@ pub mod runtime;
 pub mod services;
 pub mod settings;
 pub mod store;
+pub mod svg;
 pub mod undo;
 
 pub use profile::{

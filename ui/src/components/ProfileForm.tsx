@@ -126,7 +126,7 @@ export function ProfileForm({
         <strong>{profileLabel(p.name)}</strong>
         <p className="hint">
           {p.format.output === "auto"
-            ? "保持格式"
+            ? "自动选择格式"
             : `输出 ${p.format.output.toUpperCase()}`}{" "}
           ·{" "}
           {p.quality.kind === "lossless"
@@ -140,7 +140,7 @@ export function ProfileForm({
         </p>
       </div>
       <fieldset disabled={busy} className="parameter-grid">
-        <Field label="输出格式" id="format-output">
+        <Field label="输出格式" id="format-output" hint={isWindows ? undefined : "SVG 自动转为透明 PNG，也可选择其他输出格式。"}>
           <Choice
             id="format-output"
             label="输出格式"
@@ -148,7 +148,7 @@ export function ProfileForm({
             disabled={busy}
             onChange={(output) => onChange(withFormat(p, { output }))}
             options={["auto", "jpeg", "png", "webp", ...(isWindows ? [] : ["avif", "heic", "jxl"])].map(
-              (v) => [v, v === "auto" ? "自动，保持原格式" : v.toUpperCase()],
+              (v) => [v, v === "auto" ? "自动选择格式" : v.toUpperCase()],
             )}
           />
         </Field>
@@ -214,6 +214,18 @@ export function ProfileForm({
         )}
         {resize === "special" && (
           <p className="hint">保留导入的尺寸策略：{JSON.stringify(p.resize)}</p>
+        )}
+        {!isWindows && (
+          <Field label="SVG 导出倍率" id="svg-scale" hint="仅影响 SVG；最大宽高仍限制最终像素尺寸。">
+            <Choice
+              id="svg-scale"
+              label="SVG 导出倍率"
+              value={String(p.resize.svgScale ?? 2)}
+              disabled={busy}
+              onChange={(scale) => onChange(withResize(p, { svgScale: Number(scale) }))}
+              options={[["1", "1× 原尺寸"], ["2", "2× 高清（推荐）"], ["3", "3× 超清"]]}
+            />
+          </Field>
         )}
         <Field label="保存位置" id="output-dir">
           <Choice

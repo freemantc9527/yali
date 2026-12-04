@@ -19,6 +19,7 @@ export interface Profile {
     keepRatio: boolean;
     mode: string;
     cropAnchor: string | null;
+    svgScale?: number;
   };
   quality: {
     kind: string;
@@ -339,7 +340,8 @@ export const IMAGE_EXTENSIONS = [
   "tif",
   "tiff",
   "bmp",
-].filter((extension) => !isWindows || !["heic", "heif", "avif", "jxl"].includes(extension));
+  "svg",
+].filter((extension) => !isWindows || !["heic", "heif", "avif", "jxl", "svg"].includes(extension));
 export const browserFiles = new Map<
   string,
   { url: string; file: File; width?: number; height?: number }
@@ -413,9 +415,10 @@ export async function imagePreview(
 
 export interface PreviewImage { src: string; release: () => void }
 
-/** TIFF/BMP 在 Windows 使用 PNG 显示副本；其他格式按需转换，真实源路径保持不变。 */
-export async function displayImage(path: string): Promise<PreviewImage> {
+/** SVG 与转换共用 PNG 渲染；Windows TIFF/BMP 同样使用显示副本，源路径保持不变。 */
+export async function displayImage(path: string, format?: string | null): Promise<PreviewImage> {
   if (!isTauri()) return imagePreview(path, 0);
+  if (format === "svg" || /\.svg$/i.test(path)) return imagePreview(path, 0);
   if (isWindows && /\.(?:tiff?|bmp)$/i.test(path)) return imagePreview(path, 0);
   const source = await invoke<string>("image_source", { path });
   const src = `${convertFileSrc(source)}?v=${Date.now()}`;

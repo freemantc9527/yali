@@ -37,6 +37,25 @@ describe("真实文件预览", () => {
     result.release();
     expect(invoke).toHaveBeenCalledWith("release_preview", { leaseId: "thumb" });
   });
+  it("SVG 原始尺寸也使用共享渲染副本，不交给 WebView 独立渲染", async () => {
+    native();
+    invoke.mockResolvedValue({ path: "/svg-preview.png", leaseId: "svg" });
+    const path = "/中文 空格 [图].SVG";
+    const result = await displayImage(path);
+    expect(result.src).toBe("asset:/svg-preview.png");
+    expect(invoke).toHaveBeenCalledWith("image_preview", { path, maxEdge: 0 });
+    expect(invoke).not.toHaveBeenCalledWith("image_source", expect.anything());
+    result.release(); result.release();
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "release_preview")).toHaveLength(1);
+  });
+  it("扩展名不符时也按已检查的 SVG 格式生成显示副本", async () => {
+    native();
+    invoke.mockResolvedValue({ path: "/svg-preview.png", leaseId: "renamed" });
+    const result = await displayImage("/图标.png", "svg");
+    expect(invoke).toHaveBeenCalledWith("image_preview", { path: "/图标.png", maxEdge: 0 });
+    expect(invoke).not.toHaveBeenCalledWith("image_source", expect.anything());
+    result.release();
+  });
   it("Windows 的 TIFF/BMP 使用 PNG 显示副本并保留中文、UNC 和扩展路径", async () => {
     native();
     platform.windows = true;

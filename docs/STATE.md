@@ -7,6 +7,8 @@
 - Rust 内核、CLI、Tauri 壳层和 React 工作台已经连通。
 - Finder 提供“鸭梨 · 压一下”和“鸭梨 · 转 JPG”两条快速操作，JPEG 不显示转 JPG 动作。
 - 支持桌面批量队列、预设管理、尺寸调整、输出策略、撤销清单和原图 / 产物对比。
+- 源码支持 macOS 自包含静态 SVG 输入：自动转透明 PNG，支持 JPG/WebP/AVIF/HEIC/JXL，JPG 白底，尺寸策略复用现有预设；导入、预览与对比统一渲染，文件关联及 Services 类型加入 SVG。Apple Silicon 本地 App 的七条 SVG 输出在禁止访问 Homebrew/源码/原账户的隔离环境通过；需使用重建 App，当前公开 alpha 尚未包含。Windows SVG、动画及外部资源不在支持范围，字体随系统回退；SVG 的原生选择/拖入、Finder 和 watch 尚待人工验收。
+- SVG 新增 1× / 2× / 3× 导出倍率，缺省推荐 2×，已有最大宽高仍限制最终像素；位图编码、质量与白底规则保持原样。两张用户提供的物理尺寸 SVG 已通过三档 PNG/JPG 转换，原图摘要不变；UI 的选择及四种窗口尺寸浏览器检查通过，原生手感仍待人工验收。旧预设无需改写，保存显式新倍率后回退旧程序需恢复对应预设。
 - 默认数据根为 `~/.yali/`，配置、预设、撤销记录和缓存统一管理，支持 `YALI_HOME` 隔离。
 - 源码新增独立错误日志 `logs/errors.jsonl`：最终压缩失败、工作台检查/预览及批次执行错误保留路径、预设、错误链和引擎上下文；单文件约 2 MiB，保留上一份，支持跨进程追加。需重建 App 后生效，原生 GUI 与 Windows 行为待实机验收。
 - App 构建脚本会生成自包含运行时、真实前端和 ad-hoc 签名包。
@@ -28,7 +30,7 @@
 
 ## 平台与发布限制
 
-当前源码与公开预发布版本均为 [`0.3.0-alpha`](https://github.com/freemantc9527/yali/releases/tag/v0.3.0-alpha)，发布源码为 `cc2f73f8cf5a07b2983c11f8032546e01b872b02`，新增主窗口大小与位置恢复。
+当前源码版本为 `0.4.0-alpha`，新增 SVG 转换与导出倍率，尚未发布。公开预发布版本仍为 [`0.3.0-alpha`](https://github.com/freemantc9527/yali/releases/tag/v0.3.0-alpha)，发布源码为 `cc2f73f8cf5a07b2983c11f8032546e01b872b02`，新增主窗口大小与位置恢复。
 
 macOS 是当前主平台。本机验证的引擎最低部署目标为 macOS 27.2；公开云端构建的两份 DMG 最低系统为 macOS 15.0，低版本真实交互未验证。Windows x64 含图片引擎的实验 ZIP 与两份 macOS DMG 在同一 Release 分别下载。
 

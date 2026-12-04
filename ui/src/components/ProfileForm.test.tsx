@@ -14,6 +14,13 @@ const render = (profile: Profile | null, busy = false) =>
     />,
   );
 describe("本批参数表单", () => {
+  it("SVG 倍率复用参数表单控件并明确最终尺寸限制", async () => {
+    const profile = await profilesShow("default");
+    const html = render(profile);
+    expect(html).toContain('aria-label="SVG 导出倍率"');
+    expect(html).toContain("仅影响 SVG");
+    expect(html).toContain("最大宽高仍限制最终像素尺寸");
+  });
   it("只显示一处预设名称，说明临时调整语义", async () => {
     const html = render(await profilesShow("default"));
     expect(html).toContain("日常压缩");

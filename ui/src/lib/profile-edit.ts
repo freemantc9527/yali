@@ -20,6 +20,7 @@ export interface FormatPatch {
 }
 
 export interface ResizePatch {
+  svgScale?: number;
   maxWidth?: number | null;
   maxHeight?: number | null;
   mode?: string;
@@ -76,6 +77,7 @@ export function parseOptionalNumber(raw: string): number | null {
 export function preflightError(p: Profile): string | null {
   if (isWindows && ["avif", "heic", "jxl", "svg"].includes(p.format.output)) return "Windows 不支持此输出格式";
   if (!p.name.trim()) return "档名不能为空";
+  if (![1, 2, 3].includes(p.resize.svgScale ?? 2)) return "SVG 导出倍率必须为 1、2 或 3";
   const q = p.quality;
   if (q.kind === "level") {
     if (!Number.isInteger(q.level) || !q.level || q.level < 1 || q.level > 10) return "质量等级需要在 1–10 之间";

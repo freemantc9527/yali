@@ -84,11 +84,7 @@ pub fn sniff(path: &Path) -> Result<InputFormat> {
         if std::fs::File::open(path)
             .and_then(|f| f.take(4096).read_to_end(&mut head))
             .is_ok()
-            && String::from_utf8_lossy(&head)
-                .trim_start_matches('\u{feff}')
-                .trim_start()
-                .to_lowercase()
-                .starts_with("<svg")
+            && crate::svg::has_svg_root(&head)
         {
             InputFormat::Svg
         } else {
@@ -143,7 +139,6 @@ async fn compress_file_inner(
     let input_bytes = std::fs::metadata(input)?.len();
     let input_fmt = sniff(input)?;
 
-    // SVG 走 svgo 无质量概念
     let quality = &profile.quality;
 
     let target_fmt = match profile.format.output {
@@ -190,6 +185,14 @@ async fn compress_file_inner(
     // 128×85），属数据损坏级问题。
     let mut decoded: Option<PathBuf> = None;
     let (mut base_input, mut base_fmt) = (input.to_path_buf(), input_fmt);
+    let rasterized_svg = input_fmt == InputFormat::Svg && target_fmt != crate::OutputFormat::Svg;
+    if rasterized_svg {
+        let png = workspace.path().join("svg-render.png");
+        crate::svg::render(input, &png, &profile.resize).await?;
+        base_input = png.clone();
+        base_fmt = InputFormat::Png;
+        decoded = Some(png);
+    }
     if input_fmt == InputFormat::Bmp
         || (cfg!(windows) && (input_fmt == InputFormat::Tiff
             || (target_fmt == crate::profile::OutputFormat::Jpeg && !matches!(input_fmt, InputFormat::Jpeg | InputFormat::Png))
@@ -260,7 +263,9 @@ async fn compress_file_inner(
 
     // 预缩放（照片类）：maxWidth/maxHeight 且 mode != none → vipsthumbnail 中转
     let encode_input: PathBuf =
-        match pre_scaled_copy(&base_input, base_fmt, profile, registry, workspace.path()).await? {
+        match if rasterized_svg { None } else {
+            pre_scaled_copy(&base_input, base_fmt, profile, registry, workspace.path()).await?
+        } {
             Some(tmp) => tmp,
             None => base_input.clone(),
         };
@@ -439,8 +444,11 @@ async fn compress_file_inner(
     }
 
     // 负优化拦截：同格式且输出 ≥ 输入 → 不落盘（DESIGN §3）
-    let same_format = !matches!(input_fmt, InputFormat::Bmp | InputFormat::Tiff)
-        && target_fmt == Registry::auto_of(input_fmt);
+    let same_format = match input_fmt {
+        InputFormat::Svg => target_fmt == crate::OutputFormat::Svg,
+        InputFormat::Bmp | InputFormat::Tiff => false,
+        _ => target_fmt == Registry::auto_of(input_fmt),
+    };
     let mut status = "done";
     if same_format && output_size >= input_bytes {
         let _ = std::fs::remove_file(&tmp);
@@ -725,6 +733,9 @@ async fn decode_to_png_via_sips(
 
 /// 像素尺寸探测（macOS 用 sips，其他平台用 vipsheader；失败返回 None）。
 pub async fn probe_dims(path: &Path) -> Option<(u32, u32)> {
+    if sniff(path).ok() == Some(InputFormat::Svg) {
+        return crate::svg::dimensions(path).await.ok();
+    }
     #[cfg(target_os = "macos")]
     let (program, args) = (PathBuf::from("/usr/bin/sips"), vec!["-g", "pixelWidth", "-g", "pixelHeight"]);
     #[cfg(not(target_os = "macos"))]
@@ -927,6 +938,114 @@ impl Drop for StagedOutput {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn svg_export_scales_and_size_limits_do_not_change_bitmap_encoding() {
+        let _lock = crate::test_support::ENV_LOCK.lock().unwrap();
+        let _home = TestHome::new();
+        let workspace = crate::data::TempDir::new().unwrap();
+        let svg = workspace.path().join("scale.svg");
+        std::fs::write(&svg, include_bytes!("../../../fixtures/svg/static.svg")).unwrap();
+        let png = workspace.path().join("bitmap.png");
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchkit/samples/transparent.png"), &png).unwrap();
+        let mut profile: Profile = serde_json::from_str(include_str!("../../../fixtures/default.json")).unwrap();
+        assert_eq!(profile.resize.svg_scale, 2);
+        let registry = Registry::discover(&profile);
+        let mut first_bitmap = None;
+        for scale in [1, 2, 3] {
+            profile.resize.svg_scale = scale;
+            profile.output.suffix_template = format!("-{scale}x");
+            let report = compress_file(&svg, &profile, &registry).await.unwrap();
+            assert_eq!(probe_dims(Path::new(report.output.as_ref().unwrap())).await,
+                Some((640 * u32::from(scale), 320 * u32::from(scale))));
+            let report = compress_file(&png, &profile, &registry).await.unwrap();
+            let bytes = std::fs::read(report.output.as_ref().unwrap()).unwrap();
+            match &first_bitmap {
+                Some(expected) => assert_eq!(&bytes, expected, "SVG 倍率不能改变位图编码"),
+                None => first_bitmap = Some(bytes),
+            }
+        }
+        profile.resize.max_width = Some(1024);
+        profile.resize.max_height = Some(1024);
+        let report = compress_file(&svg, &profile, &registry).await.unwrap();
+        assert_eq!(probe_dims(Path::new(report.output.as_ref().unwrap())).await, Some((1024, 512)));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn svg_conversion_keeps_source_alpha_white_jpeg_and_resize_semantics() {
+        use super::*;
+        let _lock = crate::test_support::ENV_LOCK.lock().unwrap();
+        let _home = TestHome::new();
+        let workspace = crate::data::TempDir::new().unwrap();
+        let input = workspace.path().join("中文 图标 [原图].SVG");
+        let original = include_bytes!("../../../fixtures/svg/static.svg");
+        std::fs::write(&input, original).unwrap();
+        let mut profile: Profile = serde_json::from_str(include_str!("../../../fixtures/default.json")).unwrap();
+        profile.resize.svg_scale = 1;
+        let registry = Registry::discover(&profile);
+        let vips = crate::engines::EngineKind::Vips.sibling_binary("vips").unwrap();
+        assert_eq!(sniff(&input).unwrap(), InputFormat::Svg);
+        assert_eq!(probe_dims(&input).await, Some((640, 320)));
+        for (index, format) in [crate::OutputFormat::Auto, crate::OutputFormat::Png,
+            crate::OutputFormat::Jpeg, crate::OutputFormat::Webp, crate::OutputFormat::Avif,
+            crate::OutputFormat::Heic, crate::OutputFormat::Jxl].into_iter().enumerate() {
+            profile.format.output = format;
+            profile.output.suffix_template = format!("-case-{index}");
+            let report = compress_file(&input, &profile, &registry).await.unwrap();
+            assert_eq!(report.status, "done", "{format:?}");
+            let output = PathBuf::from(report.output.unwrap());
+            let expected = if format == crate::OutputFormat::Auto { crate::OutputFormat::Png } else { format };
+            assert_eq!(Registry::auto_of(sniff(&output).unwrap()), expected);
+            if format == crate::OutputFormat::Avif {
+                // macOS sips 对部分 AVIF 编码不能探测；用包内另一解码器核验尺寸。
+                let header = crate::runtime::async_command(&crate::engines::EngineKind::Vips.sibling_binary("vipsheader").unwrap())
+                    .arg("-a").arg(&output).output().await.unwrap();
+                assert!(header.status.success());
+                let text = String::from_utf8_lossy(&header.stdout);
+                assert!(text.lines().any(|line| line == "width: 640"), "{text}");
+                assert!(text.lines().any(|line| line == "height: 320"), "{text}");
+            } else {
+                assert_eq!(probe_dims(&output).await, Some((640, 320)), "{format:?}");
+            }
+            if matches!(format, crate::OutputFormat::Auto | crate::OutputFormat::Png | crate::OutputFormat::Jpeg | crate::OutputFormat::Webp) {
+                let point = crate::runtime::async_command(&vips).arg("getpoint").arg(&output).args(["0", "0"]).output().await.unwrap();
+                assert!(point.status.success());
+                let pixel: Vec<f64> = String::from_utf8_lossy(&point.stdout).split_whitespace().map(|s| s.parse().unwrap()).collect();
+                if format == crate::OutputFormat::Jpeg {
+                    assert_eq!(pixel.len(), 3);
+                    assert!(pixel.iter().all(|c| *c >= 250.0), "JPEG 透明处应为白底：{pixel:?}");
+                } else {
+                    assert_eq!(pixel.len(), 4);
+                    assert_eq!(pixel[3], 0.0, "{format:?} 应保留透明");
+                }
+            }
+            if format == crate::OutputFormat::Auto {
+                assert!(report.output_bytes.unwrap() > original.len() as u64, "跨格式变大不能触发负优化");
+            }
+        }
+        profile.format.output = crate::OutputFormat::Auto;
+        profile.resize.max_width = Some(160);
+        profile.resize.max_height = Some(160);
+        let report = compress_file(&input, &profile, &registry).await.unwrap();
+        assert_eq!(probe_dims(Path::new(report.output.as_ref().unwrap())).await, Some((160, 80)));
+        profile.resize.max_width = Some(1280);
+        profile.resize.max_height = Some(1280);
+        let report = compress_file(&input, &profile, &registry).await.unwrap();
+        assert_eq!(probe_dims(Path::new(report.output.as_ref().unwrap())).await, Some((640, 320)));
+        profile.resize.mode = crate::ResizeMode::Always;
+        let report = compress_file(&input, &profile, &registry).await.unwrap();
+        assert_eq!(probe_dims(Path::new(report.output.as_ref().unwrap())).await, Some((1280, 640)));
+        assert_eq!(std::fs::read(&input).unwrap(), original);
+
+        let broken = workspace.path().join("损坏.svg");
+        std::fs::write(&broken, b"<svg xmlns='http://www.w3.org/2000/svg'>").unwrap();
+        assert!(compress_file(&broken, &profile, &registry).await.is_err());
+        assert!(!workspace.path().join("损坏-case-6.png").exists());
+        let events = std::fs::read_to_string(_home.0.join("logs/errors.jsonl")).unwrap();
+        assert_eq!(events.lines().count(), 1, "最终失败只应记一条日志");
+    }
+
     #[test]
     fn frame_guards_preserve_animation_or_reject_before_encoding() {
         use crate::profile::{OutputFormat as O, ResizeMode};

@@ -17,6 +17,8 @@
 
 > 当前公开版本是 `0.3.0-alpha`，提供 macOS 与 Windows 程序包。它适合尝鲜和反馈，原生交互仍有待人工验收项目。
 
+当前源码版本为 `0.4.0-alpha`，新增 SVG 转换与导出倍率，尚未发布。
+
 ## 下载
 
 从 [GitHub Releases](https://github.com/freemantc9527/yali/releases/tag/v0.3.0-alpha) 按系统和处理器下载对应程序包：
@@ -45,7 +47,7 @@ macOS 持续升级后，一些多年没有适配 Apple Silicon 的老应用逐�
 
 | 入口 | 适用场景 | 当前能力 |
 | --- | --- | --- |
-| Finder 右键 | 偶尔处理一张或一批图片 | “鸭梨 · 压一下”保持原格式压缩，“鸭梨 · 转 JPG”输出 JPEG |
+| Finder 右键 | 偶尔处理一张或一批图片 | “鸭梨 · 压一下”自动选择格式并压缩，“鸭梨 · 转 JPG”输出 JPEG |
 | 桌面工作台 | 调整参数、批量处理、查看结果 | 队列、预设、尺寸调整、输出策略、结果列表和原图 / 产物对比 |
 | CLI | 脚本、自动化和批处理 | 与桌面应用共用 Rust 内核和 Profile |
 | Dock / 打开方式 | 从其他应用投递图片 | 支持拖到应用图标，或在“打开方式”中选择 Yali |
@@ -141,6 +143,7 @@ cargo run -p yali-cli -- compress "/path/to/photo.jpg" --profile default
 - **macOS** 是当前主平台，Finder 集成、桌面工作台、CLI 和自包含运行时都以 macOS 为主线维护。
 - **Windows** 实验包已通过云端构建和 JPEG、PNG、GIF、WebP、BMP、TIFF 基本处理检查。Windows 11 GUI、WebView2 缺失、SmartScreen 和系统集成仍待实机验收。
 - HEIC、AVIF、JPEG XL 等格式的可用性取决于平台、内置引擎和具体构建产物。每个版本的发布说明会记录实际验证范围。
+- 当前源码新增 macOS 静态 SVG 转换：添加或拖入后，自动输出透明 PNG，也可选择 JPG 等格式；JPG 使用白底，原 SVG 保留。需要重新构建，公开 alpha 尚未包含；SVG 动画、外部资源和 Windows SVG 暂不支持。
 
 ## 项目文档
 

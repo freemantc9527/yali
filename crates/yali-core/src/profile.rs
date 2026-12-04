@@ -161,6 +161,13 @@ pub struct Resize {
     pub keep_ratio: bool,
     pub mode: ResizeMode,
     pub crop_anchor: Option<CropAnchor>,
+    /// 仅 SVG 导出：直接按 1 / 2 / 3 倍渲染，最终尺寸仍受最大宽高限制。
+    #[serde(skip_serializing_if = "is_default_svg_scale")]
+    pub svg_scale: u8,
+}
+
+fn is_default_svg_scale(scale: &u8) -> bool {
+    *scale == 2
 }
 
 impl Default for Resize {
@@ -171,6 +178,7 @@ impl Default for Resize {
             keep_ratio: true,
             mode: ResizeMode::default(),
             crop_anchor: None,
+            svg_scale: 2,
         }
     }
 }
@@ -281,6 +289,9 @@ impl Profile {
         if self.name.trim().is_empty() {
             bail!("profile.name 不能为空");
         }
+        if !(1..=3).contains(&self.resize.svg_scale) {
+            bail!("SVG 导出倍率必须为 1、2 或 3");
+        }
         if let Some(level) = self.quality.level {
             if !(1..=10).contains(&level) {
                 bail!("profile '{}': quality.level 必须在 1..=10，得到 {level}", self.name);
@@ -324,6 +335,24 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn svg_scale_defaults_roundtrips_and_rejects_invalid_values() {
+        let old = include_str!("../../../fixtures/default.json");
+        let mut profile: Profile = serde_json::from_str(old).unwrap();
+        assert_eq!(profile.resize.svg_scale, 2);
+        assert!(serde_json::to_value(&profile).unwrap()["resize"].get("svgScale").is_none());
+        for scale in [1, 2, 3] {
+            profile.resize.svg_scale = scale;
+            profile.validate().unwrap();
+            let value = serde_json::to_value(&profile).unwrap();
+            assert_eq!(serde_json::from_value::<Profile>(value).unwrap().resize.svg_scale, scale);
+        }
+        for scale in [0, 4, 255] {
+            profile.resize.svg_scale = scale;
+            assert!(profile.validate().unwrap_err().to_string().contains("SVG 导出倍率"));
+        }
+    }
 
     #[test]
     fn profile_camel_case_field_names() {

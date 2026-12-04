@@ -33,7 +33,8 @@
         "maxHeight": { "type": ["integer", "null"], "minimum": 1 },
         "keepRatio": { "type": "boolean" },
         "mode": { "enum": ["shrinkOnly", "always", "none"] },
-        "cropAnchor": { "enum": ["center", "smart", null] }
+        "cropAnchor": { "enum": ["center", "smart", null] },
+        "svgScale": { "type": "integer", "enum": [1, 2, 3], "default": 2, "description": "仅 SVG 导出倍率；最终像素尺寸仍受 maxWidth/maxHeight 限制" }
       }
     },
     "quality": {

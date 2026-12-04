@@ -50,7 +50,7 @@ for d in docs:
         fail.append(f"{d.get('CFBundleTypeName')} 的 LSHandlerRank 不是 Alternate（可能抢默认打开）")
 
 exts = {e.lower() for d in docs for e in d.get("CFBundleTypeExtensions", [])}
-for ext in sorted({"png", "jpg", "jpeg", "heic", "heif", "gif", "webp", "avif", "jxl", "tif", "tiff", "bmp"}):
+for ext in sorted({"png", "jpg", "jpeg", "heic", "heif", "gif", "webp", "avif", "jxl", "tif", "tiff", "bmp", "svg"}):
     if ext not in exts:
         fail.append(f"扩展名 {ext} 未声明")
 
