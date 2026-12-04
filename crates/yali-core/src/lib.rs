@@ -5,6 +5,7 @@
 
 pub mod cache;
 pub mod data;
+pub mod diagnostics;
 pub mod engines;
 pub mod metrics;
 pub mod pipeline;

@@ -122,6 +122,18 @@ pub async fn compress_file(
     profile: &Profile,
     registry: &Registry,
 ) -> Result<CompressReport> {
+    let result = compress_file_inner(input, profile, registry).await;
+    if let Err(error) = &result {
+        crate::diagnostics::record_error("compress", input, Some(profile), error);
+    }
+    result
+}
+
+async fn compress_file_inner(
+    input: &Path,
+    profile: &Profile,
+    registry: &Registry,
+) -> Result<CompressReport> {
     #[cfg(windows)]
     if matches!(profile.format.output, crate::profile::OutputFormat::Avif | crate::profile::OutputFormat::Heic | crate::profile::OutputFormat::Jxl | crate::profile::OutputFormat::Svg) {
         bail!("Windows 不支持此输出格式");
@@ -1039,6 +1051,35 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn failures_are_logged_once_and_logging_failure_preserves_original_error() {
+        let _lock = crate::test_support::ENV_LOCK.lock().unwrap();
+        let home = TestHome::new();
+        std::fs::create_dir_all(&home.0).unwrap();
+        let input = home.0.join("中文 空格 [原图].png");
+        std::fs::write(&input, b"invalid image").unwrap();
+        let profile: Profile = serde_json::from_str(include_str!("../../../fixtures/default.json")).unwrap();
+        let registry = Registry::discover(&profile);
+        let error = compress_file(&input, &profile, &registry).await.unwrap_err();
+        let log = std::fs::read_to_string(home.0.join("logs/errors.jsonl")).unwrap();
+        assert_eq!(log.lines().count(), 1);
+        let event: serde_json::Value = serde_json::from_str(&log).unwrap();
+        assert_eq!(event["operation"], "compress");
+        assert_eq!(event["input"], input.to_string_lossy().as_ref());
+        assert_eq!(event["inputBytes"], 13);
+        assert_eq!(event["profile"]["quality"]["kind"], "recommended");
+        assert_eq!(event["error"], format!("{error:#}"));
+        assert_eq!(event["version"], crate::CORE_VERSION);
+        assert!(event["timestampUnixMs"].as_u64().unwrap() > 0);
+
+        // 将新数据根变成普通文件，让日志必然写入失败，业务错误仍须原样返回。
+        let blocked = home.0.join("blocked-data-root");
+        std::fs::write(&blocked, b"not a directory").unwrap();
+        std::env::set_var("YALI_HOME", blocked);
+        let second = compress_file(&input, &profile, &registry).await.unwrap_err();
+        assert_eq!(format!("{error:#}"), format!("{second:#}"));
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn recommended_handles_quality_rejection_and_optional_optimizer_failure() {
@@ -1070,14 +1111,23 @@ mod tests {
         script("pngquant", "#!/bin/sh\nexit 99\n");
         let report = compress_file(&input, &profile, &Registry::discover(&profile)).await.unwrap();
         assert_eq!(report.engine, "oxipng", "质量未达标只能回退无损");
-        script("pngquant", "#!/bin/sh\nexit 1\n");
+        let log = crate::data::root().unwrap().join("logs/errors.jsonl");
+        assert!(!log.exists(), "已经恢复的质量回退不应记录为任务失败");
+        script("pngquant", "#!/bin/sh\nprintf 'first\\nsecond\\nthird\\nfourth\\nfifth\\n中文错误\\n' >&2\nexit 1\n");
         assert!(compress_file(&input, &profile, &Registry::discover(&profile)).await.is_err(), "普通引擎错误不能伪装为质量回退");
+        let events: Vec<serde_json::Value> = std::fs::read_to_string(&log).unwrap().lines()
+            .map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["engine"]["exitCode"], 1);
+        assert_eq!(events[0]["engine"]["program"], dir.path().join("pngquant").to_string_lossy().as_ref());
+        assert_eq!(events[0]["engine"]["stderr"], "first\nsecond\nthird\nfourth\nfifth\n中文错误\n");
         std::fs::remove_file(dir.path().join("pngquant")).unwrap();
         script("oxipng", "#!/bin/sh\nexit 1\n");
         let report = compress_file(&input, &profile, &Registry::discover(&profile)).await.unwrap();
         assert_eq!(report.engine, "pngquant");
         assert_eq!(report.status, "done", "可选后处理失败应保留有效量化结果");
         assert_eq!(std::fs::read(&input).unwrap(), original);
+        assert_eq!(std::fs::read_to_string(log).unwrap().lines().count(), 1, "可选优化失败不重复记录");
     }
 
     #[tokio::test]

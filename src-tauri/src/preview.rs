@@ -52,7 +52,10 @@ pub async fn inspect_images(paths: Vec<String>) -> Vec<ImageInfo> {
         })();
         match result {
             Ok(canonical) => (info.width, info.height) = dimensions(&canonical).await,
-            Err(error) => info.error = Some(format!("{error:#}")),
+            Err(error) => {
+                yali_core::diagnostics::record_error("inspect", Path::new(&path), None, &error);
+                info.error = Some(format!("{error:#}"));
+            }
         }
         results.push(info);
     }
@@ -78,6 +81,19 @@ impl Drop for StagedPreview {
 
 pub async fn generate(
     path: String,
+    max_edge: u32,
+    cache: PathBuf,
+    scope: &tauri::scope::fs::Scope,
+) -> Result<(String, std::fs::File), String> {
+    let result = generate_inner(&path, max_edge, cache, scope).await;
+    if let Err(error) = &result {
+        yali_core::diagnostics::record_error("preview", Path::new(&path), None, &anyhow::anyhow!(error.clone()));
+    }
+    result
+}
+
+async fn generate_inner(
+    path: &str,
     max_edge: u32,
     cache: PathBuf,
     scope: &tauri::scope::fs::Scope,
@@ -149,10 +165,11 @@ pub async fn generate(
             Ok(output) if output.status.success() && temporary.is_file() => {
                 std::fs::rename(&temporary, &target).map_err(|e| e.to_string())?;
             }
-            output => {
+            Ok(output) => {
                 let _ = std::fs::remove_file(&temporary);
-                return Err(format!("此格式暂不可预览：{output:?}"));
+                return Err(format!("此格式暂不可预览：退出码 {:?}；{}", output.status.code(), String::from_utf8_lossy(&output.stderr)));
             }
+            Err(error) => return Err(format!("无法执行预览引擎：{error}")),
         }
     }
     let lease = std::fs::OpenOptions::new().read(true).write(true).open(&target).map_err(|e| e.to_string())?;
@@ -207,12 +224,16 @@ pub async fn release_preview(app: tauri::AppHandle, lease_id: String) -> Result<
 
 #[tauri::command]
 pub fn image_source(app: tauri::AppHandle, path: String) -> Result<String, String> {
-    let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
-    yali_core::pipeline::sniff(&path).map_err(|e| e.to_string())?;
-    app.asset_protocol_scope()
-        .allow_file(&path)
-        .map_err(|e| e.to_string())?;
-    Ok(path.to_string_lossy().into_owned())
+    let result = (|| -> anyhow::Result<String> {
+        let canonical = std::fs::canonicalize(&path)?;
+        yali_core::pipeline::sniff(&canonical)?;
+        app.asset_protocol_scope().allow_file(&canonical)?;
+        Ok(canonical.to_string_lossy().into_owned())
+    })();
+    if let Err(error) = &result {
+        yali_core::diagnostics::record_error("image_source", Path::new(&path), None, error);
+    }
+    result.map_err(|error| error.to_string())
 }
 
 pub async fn maintain(clear: bool) -> Result<yali_core::cache::Status, String> {

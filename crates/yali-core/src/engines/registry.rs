@@ -547,12 +547,13 @@ impl std::fmt::Display for EngineExit {
 impl std::error::Error for EngineExit {}
 
 pub async fn run_plan(plan: &SubprocessPlan) -> Result<()> {
-    let out = super::run_engine(&plan.program, &plan.args).await?;
+    use crate::diagnostics::EngineFailure;
+    let out = super::run_engine(&plan.program, &plan.args).await
+        .map_err(|error| error.context(EngineFailure::new(&plan.program, &plan.args, None, "")))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
-        let tail: String = stderr.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
         return Err(anyhow::Error::new(EngineExit(out.status.code()))
-            .context(format!("引擎 {}: {}", plan.program.display(), tail)));
+            .context(EngineFailure::new(&plan.program, &plan.args, out.status.code(), &stderr)));
     }
     Ok(())
 }

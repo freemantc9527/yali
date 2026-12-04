@@ -37,6 +37,10 @@ cargo run -p yali-cli -- compress "/path/to/photo.jpg" --profile default
 YALI_HOME="/tmp/yali-dev" cargo run -p yali-cli -- profiles list
 ```
 
+图片处理错误记录在数据根的 `logs/errors.jsonl`（默认 `~/.yali/logs/errors.jsonl`），每行一条 JSON；上一份为 `errors.previous.jsonl`。压缩最终失败、工作台图片检查/预览及批次执行错误会记录操作类型、Unix 毫秒时间戳、版本与平台、原始路径、文件元信息、预设和错误链；共享压缩引擎失败另带程序、逐项参数、退出码和可读 stderr，预览引擎错误保留退出码与可读 stderr。仅在本地保存，不写入 CLI 的 JSON 标准输出，不记录图片内容或环境变量。已恢复的质量回退和可选优化失败不记作任务错误。
+
+日志按约 2 MiB 轮转并保留上一份；错误正文与 stderr 各保留最多 64 KiB 的 UTF-8 尾部，发生截断会明确标记。日志独立于缓存，清理缓存不会清除诊断记录。日志写入失败只向 stderr 提示，不替换原来的业务错误。此机制需使用包含该改动的新版二进制，不能补回旧版尚未保存的历史错误。
+
 ## 代码布局
 
 - `crates/yali-core`：Profile、数据目录、图片处理、缓存、撤销和系统入口的共享内核。

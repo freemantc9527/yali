@@ -70,7 +70,12 @@ pub async fn execute(
     request: Request,
     emit: Arc<dyn Fn(Outcome) + Send + Sync>,
 ) -> Result<Response, String> {
-    validate(&request)?; // 在 warmup 与任何产物之前拒绝整个非法请求
+    if let Err(error) = validate(&request) {
+        for item in &request.items {
+            yali_core::diagnostics::record_error("batch_validate", Path::new(&item.path), Some(&request.profile), &anyhow::anyhow!(error.clone()));
+        }
+        return Err(error); // 在 warmup 与任何产物之前拒绝整个非法请求
+    }
     let registry = Arc::new(Registry::discover(&request.profile));
     registry.warmup().await;
     let semaphore = Arc::new(tokio::sync::Semaphore::new(crate::max_concurrency()));
@@ -116,16 +121,20 @@ pub async fn execute(
     for (item, handle) in handles {
         let outcome = match handle.await {
             Ok(Ok(outcome)) => outcome,
-            result => Outcome {
-                job_id: item.job_id,
-                path: item.path,
-                status: "failed",
-                report: None,
-                error: Some(match result {
+            result => {
+                let error = match result {
                     Ok(Err(e)) => e,
                     Err(e) => e.to_string(),
                     _ => unreachable!(),
-                }),
+                };
+                yali_core::diagnostics::record_error("batch_task", Path::new(&item.path), Some(&request.profile), &anyhow::anyhow!(error.clone()));
+                Outcome {
+                    job_id: item.job_id,
+                    path: item.path,
+                    status: "failed",
+                    report: None,
+                    error: Some(error),
+                }
             },
         };
         emit(outcome.clone());
